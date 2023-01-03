@@ -7,7 +7,6 @@ const WebSocket = require('ws');
 const basicAuth = require('basic-auth');
 const _ = require('underscore');
 
-
 /**
  * A HTTP server used for testing. It supports HTTPS and web sockets.
  */
@@ -76,17 +75,13 @@ class TargetServer {
 
     get1MACharsTogether(request, response) {
         response.writeHead(200, { 'Content-Type': 'text/plain' });
-        let str = '';
-        for (let i = 0; i < 10000; i++) {
-            str += 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-        }
-        response.end(str);
+        response.end(''.padStart(1000 * 1000, 'a'));
     }
 
     get1MACharsStreamed(request, response) {
         response.writeHead(200, { 'Content-Type': 'text/plain' });
         for (let i = 0; i < 10000; i++) {
-            response.write('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+            response.write(`${''.padStart(99, 'a')}\n`);
         }
         response.end();
     }
@@ -99,7 +94,10 @@ class TargetServer {
 
     getBasicAuth(request, response) {
         const auth = basicAuth(request);
-        if (!auth || auth.name !== 'john.doe' || auth.pass !== 'Passwd') {
+        // Using special char $ to test URI-encoding feature!
+        // Beware that this is web server auth, not the proxy auth, so this doesn't really test our proxy server
+        // But it should work anyway
+        if (!auth || auth.name !== 'john.doe$' || auth.pass !== 'Passwd$') {
             response.statusCode = 401;
             response.setHeader('WWW-Authenticate', 'Basic realm="MyRealmName"');
             response.end('Unauthorized');
