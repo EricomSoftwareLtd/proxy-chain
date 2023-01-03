@@ -70,8 +70,10 @@ var TcpTunnel = function () {
                 hostname: this.upstreamProxyUrlParsed.hostname,
                 port: this.upstreamProxyUrlParsed.port,
                 path: this.trgParsed.hostname + ':' + this.trgParsed.port,
-                headers: {}
-            };
+                headers: {
+                    Host: targetHost,
+                    ...this.extraConnectHeaders,
+                },            };
 
             (0, _tools.maybeAddProxyAuthorizationHeader)(this.upstreamProxyUrlParsed, options.headers);
 

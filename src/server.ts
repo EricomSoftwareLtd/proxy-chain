@@ -123,6 +123,7 @@ export class Server extends EventEmitter {
      * {
      *   requestAuthentication: boolean,
      *   upstreamProxyUrl: string,
+     *   extraConnectHeaders: Object,
      *   customResponseFunction: Function,
      * }
      * ```
@@ -419,7 +420,11 @@ export class Server extends EventEmitter {
         if (funcResult.requestAuthentication) {
             throw new RequestError(funcResult.failMsg || 'Proxy credentials required.', 407);
         }
-
+        
+        if (funcResult && funcResult.extraConnectHeaders) {
+            handlerOpts.extraConnectHeaders = funcResult.extraConnectHeaders;
+        }
+        
         if (funcResult.upstreamProxyUrl) {
             try {
                 handlerOpts.upstreamProxyUrlParsed = new URL(funcResult.upstreamProxyUrl);
