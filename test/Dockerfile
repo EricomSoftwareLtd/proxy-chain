@@ -1,21 +1,18 @@
-# You can use this Dockerfile to run the tests on Linux,
-# since the sockets behave a little differently there than on Mac
-#
-# Usage:
-# > docker build .
-# > docker run <CONTAINER_ID>
+ARG NODE_IMAGE=node:18.20.8-bookworm
+FROM ${NODE_IMAGE}
 
-FROM node:10
+RUN apt-get update && apt-get install -y --no-install-recommends chromium \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY .. /home/node/
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
-RUN npm --quiet set progress=false \
- && npm install --only=prod --no-optional \
- && echo "Installed NPM packages:" \
- && npm list || true \
- && echo "Node.js version:" \
- && node --version \
- && echo "NPM version:" \
- && npm --version
+WORKDIR /home/node
 
-CMD cd /home/node && npm test
+COPY --chown=node:node package*.json ./
+RUN npm --quiet set progress=false && npm install --no-optional
+COPY --chown=node:node . .
+
+USER node
+
+ENTRYPOINT [ "npm", "test", "--" ]
