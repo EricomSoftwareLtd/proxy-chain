@@ -16,14 +16,15 @@ const custom_response_1 = require("./custom_response");
 const direct_1 = require("./direct");
 const forward_1 = require("./forward");
 const forward_socks_1 = require("./forward_socks");
-const forward_connect_1 = require("./forward_connect");
 const request_error_1 = require("./request_error");
 const statuses_1 = require("./statuses");
 const count_target_bytes_1 = require("./utils/count_target_bytes");
+const get_basic_1 = require("./utils/get_basic");
 const nodeify_1 = require("./utils/nodeify");
 const normalize_url_port_1 = require("./utils/normalize_url_port");
 const parse_authorization_header_1 = require("./utils/parse_authorization_header");
 const redact_url_1 = require("./utils/redact_url");
+const valid_headers_only_1 = require("./utils/valid_headers_only");
 exports.SOCKS_PROTOCOLS = ['socks:', 'socks4:', 'socks4a:', 'socks5:', 'socks5h:'];
 // TODO:
 // - Implement this requirement from rfc7230
@@ -304,7 +305,7 @@ class Server extends node_events_1.EventEmitter {
             }
             if (handlerOpts.forceConnect && handlerOpts.upstreamProxyUrlParsed) {
                 this.log(proxyChainId, 'Using forwardConnect()');
-                await (0, forward_connect_1.forwardConnect)(request, response, handlerOpts);
+                await this.handleForwardConnect(request, response, handlerOpts);
                 return;
             }
             this.log(proxyChainId, 'Using forward()');
@@ -640,6 +641,149 @@ class Server extends node_events_1.EventEmitter {
             return (0, nodeify_1.nodeify)(promise, callback);
         }
         return (0, nodeify_1.nodeify)(Promise.resolve(), callback);
+    }
+    /**
+     * Forwards an HTTP request through a CONNECT tunnel to the upstream proxy.
+     * Equivalent to curl --proxytunnel behavior.
+     */
+    async handleForwardConnect(request, response, handlerOpts) {
+        return new Promise((resolve, reject) => {
+            const proxy = handlerOpts.upstreamProxyUrlParsed;
+            let targetUrl;
+            try {
+                targetUrl = new node_url_1.URL(request.url);
+            }
+            catch {
+                reject(new Error(`Target "${request.url}" could not be parsed`));
+                return;
+            }
+            const targetHost = targetUrl.hostname;
+            const targetPort = targetUrl.port || '80';
+            const connectTarget = `${targetHost}:${targetPort}`;
+            const connectOptions = {
+                method: 'CONNECT',
+                path: connectTarget,
+                headers: {
+                    ...(handlerOpts.extraConnectHeaders || {}),
+                    host: connectTarget,
+                },
+                localAddress: handlerOpts.localAddress,
+                family: handlerOpts.ipFamily,
+                lookup: handlerOpts.dnsLookup,
+            };
+            if (proxy.username || proxy.password) {
+                connectOptions.headers['proxy-authorization'] = (0, get_basic_1.getBasicAuthorizationHeader)(proxy);
+            }
+            const connectClient = proxy.protocol === 'https:'
+                ? node_https_1.default.request(proxy.origin, {
+                    ...connectOptions,
+                    rejectUnauthorized: !handlerOpts.ignoreUpstreamProxyCertificate,
+                    agent: handlerOpts.httpsAgent,
+                })
+                : node_http_1.default.request(proxy.origin, {
+                    ...connectOptions,
+                    agent: handlerOpts.httpAgent,
+                });
+            connectClient.once('socket', (targetSocket) => {
+                targetSocket.previousBytesRead = targetSocket.bytesRead;
+                targetSocket.previousBytesWritten = targetSocket.bytesWritten;
+                (0, count_target_bytes_1.countTargetBytes)(request.socket, targetSocket, (handler) => response.once('close', handler));
+            });
+            connectClient.on('connect', (connectResponse, tunnelSocket) => {
+                if (connectResponse.statusCode !== 200) {
+                    tunnelSocket.destroy();
+                    if (connectResponse.statusCode === 407) {
+                        reject(new Error('407 Proxy Authentication Required'));
+                    }
+                    else {
+                        response.statusCode = statuses_1.badGatewayStatusCodes.NON_200;
+                        response.setHeader('content-type', 'text/plain; charset=utf-8');
+                        response.end(node_http_1.default.STATUS_CODES[response.statusCode]);
+                        resolve();
+                    }
+                    return;
+                }
+                // Tunnel established — write the original HTTP request through it
+                const path = targetUrl.pathname + targetUrl.search;
+                const requestLine = `${request.method} ${path} HTTP/${request.httpVersion}\r\n`;
+                const headers = (0, valid_headers_only_1.validHeadersOnly)(request.rawHeaders);
+                let headerString = '';
+                for (let i = 0; i < headers.length; i += 2) {
+                    headerString += `${headers[i]}: ${headers[i + 1]}\r\n`;
+                }
+                tunnelSocket.write(`${requestLine}${headerString}\r\n`);
+                request.pipe(tunnelSocket, { end: false });
+                // Parse the HTTP response coming back through the tunnel
+                let responseData = node_buffer_1.Buffer.alloc(0);
+                let headersParsed = false;
+                tunnelSocket.on('data', (chunk) => {
+                    if (headersParsed) {
+                        response.write(chunk);
+                        return;
+                    }
+                    responseData = node_buffer_1.Buffer.concat([responseData, chunk]);
+                    const headerEndIndex = responseData.indexOf('\r\n\r\n');
+                    if (headerEndIndex === -1)
+                        return;
+                    headersParsed = true;
+                    const headerSection = responseData.subarray(0, headerEndIndex).toString();
+                    const lines = headerSection.split('\r\n');
+                    let statusCode = 200;
+                    let statusMessage = '';
+                    const statusMatch = lines[0].match(/^HTTP\/\d+\.\d+\s+(\d+)\s*(.*)/);
+                    if (statusMatch) {
+                        statusCode = parseInt(statusMatch[1], 10);
+                        statusMessage = statusMatch[2];
+                    }
+                    const responseHeaders = [];
+                    for (let i = 1; i < lines.length; i++) {
+                        const colonIndex = lines[i].indexOf(':');
+                        if (colonIndex > 0) {
+                            responseHeaders.push(lines[i].substring(0, colonIndex), lines[i].substring(colonIndex + 1).trimStart());
+                        }
+                    }
+                    if (statusCode < 100 || statusCode > 999) {
+                        statusCode = statuses_1.badGatewayStatusCodes.STATUS_CODE_OUT_OF_RANGE;
+                    }
+                    response.writeHead(statusCode, statusMessage, responseHeaders);
+                    const bodyStart = headerEndIndex + 4;
+                    if (bodyStart < responseData.length) {
+                        response.write(responseData.subarray(bodyStart));
+                    }
+                });
+                tunnelSocket.on('end', () => {
+                    response.end();
+                    resolve();
+                });
+                tunnelSocket.on('error', (error) => {
+                    var _a;
+                    if (response.headersSent) {
+                        response.end();
+                        resolve();
+                        return;
+                    }
+                    response.statusCode = (_a = statuses_1.errorCodeToStatusCode[error.code]) !== null && _a !== void 0 ? _a : statuses_1.badGatewayStatusCodes.GENERIC_ERROR;
+                    response.setHeader('content-type', 'text/plain; charset=utf-8');
+                    response.end(node_http_1.default.STATUS_CODES[response.statusCode]);
+                    resolve();
+                });
+                response.on('close', () => {
+                    tunnelSocket.destroy();
+                });
+            });
+            connectClient.on('error', (error) => {
+                var _a;
+                if (response.headersSent) {
+                    resolve();
+                    return;
+                }
+                response.statusCode = (_a = statuses_1.errorCodeToStatusCode[error.code]) !== null && _a !== void 0 ? _a : statuses_1.badGatewayStatusCodes.GENERIC_ERROR;
+                response.setHeader('content-type', 'text/plain; charset=utf-8');
+                response.end(node_http_1.default.STATUS_CODES[response.statusCode]);
+                resolve();
+            });
+            connectClient.end();
+        });
     }
 }
 exports.Server = Server;

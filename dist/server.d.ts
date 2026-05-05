@@ -238,6 +238,11 @@ export declare class Server extends EventEmitter {
      * @param closeConnections If true, pending proxy connections are forcibly closed.
      */
     close(closeConnections: boolean, callback?: (error: NodeJS.ErrnoException | null) => void): Promise<void>;
+    /**
+     * Forwards an HTTP request through a CONNECT tunnel to the upstream proxy.
+     * Equivalent to curl --proxytunnel behavior.
+     */
+    private handleForwardConnect;
 }
 export {};
 //# sourceMappingURL=server.d.ts.map
