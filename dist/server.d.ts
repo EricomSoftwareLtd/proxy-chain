@@ -43,6 +43,7 @@ type HandlerOpts = {
     httpAgent?: http.Agent;
     httpsAgent?: https.Agent;
     extraConnectHeaders?: Record<string, string>;
+    forceConnect?: boolean;
 };
 export type PrepareRequestFunctionOpts = {
     connectionId: number;
@@ -67,6 +68,7 @@ export type PrepareRequestFunctionResult = {
     httpAgent?: http.Agent;
     httpsAgent?: https.Agent;
     extraConnectHeaders?: Record<string, string>;
+    forceConnect?: boolean;
 };
 type Promisable<T> = T | Promise<T>;
 export type PrepareRequestFunction = (opts: PrepareRequestFunctionOpts) => Promisable<undefined | PrepareRequestFunctionResult>;

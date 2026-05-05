@@ -16,6 +16,7 @@ const custom_response_1 = require("./custom_response");
 const direct_1 = require("./direct");
 const forward_1 = require("./forward");
 const forward_socks_1 = require("./forward_socks");
+const forward_connect_1 = require("./forward_connect");
 const request_error_1 = require("./request_error");
 const statuses_1 = require("./statuses");
 const count_target_bytes_1 = require("./utils/count_target_bytes");
@@ -301,6 +302,11 @@ class Server extends node_events_1.EventEmitter {
                 await (0, forward_socks_1.forwardSocks)(request, response, handlerOpts);
                 return;
             }
+            if (handlerOpts.forceConnect && handlerOpts.upstreamProxyUrlParsed) {
+                this.log(proxyChainId, 'Using forwardConnect()');
+                await (0, forward_connect_1.forwardConnect)(request, response, handlerOpts);
+                return;
+            }
             this.log(proxyChainId, 'Using forward()');
             await (0, forward_1.forward)(request, response, handlerOpts);
         }
@@ -451,6 +457,7 @@ class Server extends node_events_1.EventEmitter {
         handlerOpts.httpAgent = funcResult.httpAgent;
         handlerOpts.httpsAgent = funcResult.httpsAgent;
         handlerOpts.extraConnectHeaders = funcResult.extraConnectHeaders;
+        handlerOpts.forceConnect = funcResult.forceConnect;
         // If not authenticated, request client to authenticate
         if (funcResult.requestAuthentication) {
             throw new request_error_1.RequestError(funcResult.failMsg || 'Proxy credentials required.', 407);

@@ -17,6 +17,7 @@ import { handleCustomResponse } from './custom_response';
 import { direct } from './direct';
 import type { HandlerOpts as ForwardOpts } from './forward';
 import { forward } from './forward';
+import { forwardConnect } from './forward_connect';
 import { forwardSocks } from './forward_socks';
 import { RequestError } from './request_error';
 import type { Socket, TLSSocket } from './socket';
@@ -80,6 +81,7 @@ type HandlerOpts = {
     httpAgent?: http.Agent;
     httpsAgent?: https.Agent;
     extraConnectHeaders?: Record<string, string>;
+    forceConnect?: boolean;
 };
 
 export type PrepareRequestFunctionOpts = {
@@ -106,6 +108,7 @@ export type PrepareRequestFunctionResult = {
     httpAgent?: http.Agent;
     httpsAgent?: https.Agent;
     extraConnectHeaders?: Record<string, string>;
+    forceConnect?: boolean;
 };
 
 type Promisable<T> = T | Promise<T>;
@@ -382,6 +385,13 @@ export class Server extends EventEmitter {
                 return;
             }
 
+            if (handlerOpts.forceConnect && handlerOpts.upstreamProxyUrlParsed) {
+                this.log(proxyChainId, 'Using forwardConnect()');
+                const opts = handlerOpts as ForwardOpts & { upstreamProxyUrlParsed: URL };
+                await forwardConnect(request, response, opts);
+                return;
+            }
+
             this.log(proxyChainId, 'Using forward()');
             await forward(request, response, handlerOpts as ForwardOpts);
         } catch (error) {
@@ -551,6 +561,7 @@ export class Server extends EventEmitter {
         handlerOpts.httpAgent = funcResult.httpAgent;
         handlerOpts.httpsAgent = funcResult.httpsAgent;
         handlerOpts.extraConnectHeaders = funcResult.extraConnectHeaders;
+        handlerOpts.forceConnect = funcResult.forceConnect;
 
         // If not authenticated, request client to authenticate
         if (funcResult.requestAuthentication) {
